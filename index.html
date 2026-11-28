@@ -6469,5 +6469,298 @@
       });
     });
   </script>
+
+  <!-- BUG FIXES (patches globals defined in the main script above) -->
+  <script>
+/* Bug fixes */
+(function () {
+  "use strict";
+
+  /* 1. PRICES: whole dong only (no "230.443,3₫") */
+  products.forEach(function (p) { p.price = Math.round(p.price); });
+  cart.forEach(function (i) { i.price = Math.round(i.price); });
+  formatVND = function (amount) {
+    return Math.round(Number(amount)).toLocaleString("vi-VN") + "₫";
+  };
+
+  /* 2. CATEGORIES: women's jogger/woven/fringe pants are not jeans;
+        men's chinos/joggers/shorts are not "Denim" */
+  [57, 58, 59].forEach(function (id) {
+    var p = products.find(function (x) { return x.id === id; });
+    if (p) p.subCategory = "Pants";
+  });
+  [16, 19, 20, 21, 23, 24].forEach(function (id) {
+    var p = products.find(function (x) { return x.id === id; });
+    if (p) p.category = "Men";
+  });
+  subcategoryLabelsEn.Pants = "Pants";
+  subcategoryLabelsVi.Pants = "Quần Dài";
+
+  var womenBottoms = megaMenuData.women.find(function (g) { return g.titleEn === "BOTTOMS"; });
+  if (womenBottoms && !womenBottoms.items.some(function (i) { return i.keyword === "sub:Pants"; })) {
+    womenBottoms.items.splice(1, 0, { en: "Pants", vi: "Quần Dài", cat: "Women", keyword: "sub:Pants" });
+  }
+  var menUnderwear = megaMenuData.men.find(function (g) { return g.titleEn === "UNDERWEAR"; });
+  if (menUnderwear) {
+    menUnderwear.items.forEach(function (i) {
+      if (i.en.indexOf("Undershirts") === 0) { i.en = "Tank Top 3-Packs"; i.vi = "Combo 3 Áo Ba Lỗ"; }
+    });
+  }
+
+  if (collectionPageCategory) {
+    var fresh = Array.from(new Set(
+      products
+        .filter(function (p) {
+          return p.category === collectionPageCategory || p.gender === collectionPageCategory || p.gender === "Unisex";
+        })
+        .map(function (p) { return p.subCategory; })
+        .filter(Boolean)
+        .concat(collectionPageCategory === "Women" ? ["Bras & Panties"] : [])
+    )).sort(function (a, b) {
+      var ai = collectionSubcategoryOrder.indexOf(a), bi = collectionSubcategoryOrder.indexOf(b);
+      return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+    });
+    collectionSubcategories.length = 0;
+    fresh.forEach(function (s) { collectionSubcategories.push(s); });
+    var wanted = collectionRouteParams.get("subcategory");
+    if (wanted && collectionSubcategories.indexOf(wanted) !== -1) searchQuery = "sub:" + wanted;
+  }
+
+  /* 3. SEARCH: don't pop Quick View open on every keystroke */
+  var searchTyping = false;
+  var searchField = document.getElementById("search-input");
+  if (searchField) searchField.addEventListener("input", function () {
+    searchTyping = true;
+    setTimeout(function () { searchTyping = false; }, 0);
+  });
+  var origOpenQuickView = openQuickView;
+  openQuickView = function (id) {
+    var a = document.activeElement;
+    if (searchTyping || (a && a.id === "search-input")) return;
+    return origOpenQuickView(id);
+  };
+
+  /* 3b. SEARCH RESULTS ON THE HOME PAGE: the product grid is hidden there,
+         so show it (and hide the marketing sections) while a query is typed */
+  var searchStyle = document.createElement("style");
+  searchStyle.textContent =
+    "html.search-active #catalog{display:block !important}" +
+    "html.search-active #home-hero,html.search-active #home-latest-drops," +
+    "html.search-active #mens-collection,html.search-active #womens-collection," +
+    "html.search-active #lookbook{display:none !important}";
+  document.head.appendChild(searchStyle);
+  var searchBox = document.getElementById("search-input");
+  if (searchBox && !collectionPageCategory && catalogPageType !== "outfit-studio") {
+    searchBox.addEventListener("input", function () {
+      var active = searchBox.value.trim() !== "";
+      var wasActive = document.documentElement.classList.contains("search-active");
+      document.documentElement.classList.toggle("search-active", active);
+      if (active && !wasActive) window.scrollTo(0, 0);
+    });
+  }
+
+  /* 4. TRANSLATIONS: re-render open info modal on language switch; "Pinned" badge */
+  var lastInfoType = null;
+  var origOpenInfo = openInfoModal;
+  openInfoModal = function (type) { lastInfoType = type; return origOpenInfo(type); };
+  var origSetLanguage = setLanguage;
+  setLanguage = function (lang) {
+    origSetLanguage(lang);
+    var modal = document.getElementById("info-modal");
+    if (modal && !modal.classList.contains("hidden") && lastInfoType) origOpenInfo(lastInfoType);
+  };
+  var origMegaPanel = renderSingleMegaPanel;
+  renderSingleMegaPanel = function (key) {
+    origMegaPanel(key);
+    if (currentLang === "vi") {
+      document.querySelectorAll("#mega-panel-" + key + " span").forEach(function (s) {
+        if (s.textContent.trim() === "Pinned") s.textContent = "Đã ghim";
+      });
+    }
+  };
+
+  /* 5. CHECKOUT: validation, real order reference, clear bag when closed after success */
+  var form = document.getElementById("checkout-form");
+  if (form) {
+    var fields = form.querySelectorAll('input[type="text"], input[type="tel"]');
+    var nameEl = fields[0], phoneEl = fields[1], addrEl = fields[2];
+    if (nameEl) { nameEl.minLength = 2; nameEl.pattern = ".*\\S.*"; nameEl.title = "Please enter your full name"; }
+    if (phoneEl) {
+      phoneEl.pattern = "(\\+84|0)([\\s.\\-]?\\d){9,10}";
+      phoneEl.title = "Vietnamese mobile number, e.g. +84 90 123 4567 or 0901234567";
+    }
+    if (addrEl) { addrEl.minLength = 10; addrEl.title = "Please enter your full delivery address"; }
+
+    var currentRef = "#BNCH-VN8492";
+    form.addEventListener("submit", function () {
+      var newRef = "#BNCH-VN" + String(Date.now()).slice(-6);
+      ["en", "vi"].forEach(function (l) {
+        translations[l].orderConfirmedBody = translations[l].orderConfirmedBody.split(currentRef).join(newRef);
+      });
+      currentRef = newRef;
+      var body = document.querySelector('[data-i18n-html="orderConfirmedBody"]');
+      if (body) body.innerHTML = translations[currentLang].orderConfirmedBody;
+    });
+  }
+  var origCloseCheckout = closeCheckoutModal;
+  closeCheckoutModal = function () {
+    var success = document.getElementById("checkout-success-view");
+    if (success && !success.classList.contains("hidden")) {
+      cart = [];
+      persistCart();
+      renderCart();
+    }
+    origCloseCheckout();
+  };
+
+  /* 6. STUDIO: ask the shopper which size they want before adding the outfit */
+  var sizeModal = document.createElement("div");
+  sizeModal.id = "studio-size-modal";
+  sizeModal.className = "fixed inset-0 z-50 hidden flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs";
+  sizeModal.innerHTML =
+    '<div role="dialog" aria-modal="true" aria-labelledby="ssm-title" class="panel-reveal relative w-full max-w-md bg-white rounded-3xl shadow-2xl p-6 max-h-[90vh] overflow-y-auto">' +
+    '<h3 id="ssm-title" class="font-display font-extrabold text-xl text-charcoal pr-8"></h3>' +
+    '<p id="ssm-sub" class="mt-1 text-xs text-neutral-500"></p>' +
+    '<div id="ssm-rows" class="mt-4 space-y-5"></div>' +
+    '<p id="ssm-error" class="mt-3 hidden text-xs font-bold text-benchRed" role="alert"></p>' +
+    '<div class="mt-5 grid grid-cols-2 gap-3">' +
+    '<button type="button" id="ssm-cancel" class="rounded-xl border border-neutral-300 py-3 text-xs font-bold text-charcoal transition hover:border-charcoal"></button>' +
+    '<button type="button" id="ssm-confirm" class="rounded-xl bg-benchRed py-3 text-xs font-bold uppercase tracking-wider text-white transition hover:bg-benchRedDark"></button>' +
+    '</div></div>';
+  document.body.appendChild(sizeModal);
+  var ssmPicks = {}, ssmItems = [], ssmOpener = null;
+
+  function ssmRender() {
+    var vi = currentLang === "vi";
+    document.getElementById("ssm-title").textContent = vi ? "Chọn kích cỡ cho bộ đồ" : "Choose your sizes";
+    document.getElementById("ssm-sub").textContent = vi ? "Chọn một kích cỡ cho từng sản phẩm trước khi thêm vào giỏ." : "Pick a size for each piece before adding it to your bag.";
+    document.getElementById("ssm-cancel").textContent = vi ? "Hủy" : "Cancel";
+    document.getElementById("ssm-confirm").textContent = vi ? "Thêm vào giỏ hàng" : "Add to bag";
+    document.getElementById("ssm-rows").innerHTML = ssmItems.map(function (p) {
+      var label = (p.id === ssmItems[0].id ? (vi ? "Áo" : "Top") : (vi ? "Quần" : "Bottom"));
+      return '<div><div class="flex items-center gap-3">' +
+        '<img src="' + getStudioProductImage(p) + "\" onerror=\"this.onerror=null;this.src='" + p.fallback + "';\" alt=\"\" class=\"h-16 w-14 shrink-0 rounded-lg bg-offwhite object-contain p-1\">" +
+        '<div class="min-w-0"><p class="text-[10px] font-extrabold uppercase tracking-widest text-benchRed">' + label + '</p>' +
+        '<p class="text-sm font-bold leading-snug text-charcoal">' + getProductName(p) + '</p>' +
+        '<p class="text-xs text-neutral-500">' + formatVND(p.price) + '</p></div></div>' +
+        '<div class="mt-2 flex flex-wrap gap-2" role="group" aria-label="' + (vi ? "Kích cỡ" : "Size") + '">' +
+        p.sizes.map(function (s) {
+          var oos = p.outOfStockSizes && p.outOfStockSizes.indexOf(s) !== -1;
+          return '<button type="button" class="qv-size-btn"' + (oos ? ' disabled title="' + t("soldOut") + '"' : ' data-id="' + p.id + '" data-size="' + s + '"') +
+            ' aria-pressed="' + String(ssmPicks[p.id] === s) + '">' + s + "</button>";
+        }).join("") + "</div></div>";
+    }).join("");
+  }
+  function ssmClose() {
+    sizeModal.classList.add("hidden");
+    if (ssmOpener && document.body.contains(ssmOpener)) ssmOpener.focus();
+  }
+  sizeModal.addEventListener("click", function (e) {
+    if (e.target === sizeModal || e.target.id === "ssm-cancel") return ssmClose();
+    var btn = e.target.closest("[data-size]");
+    if (btn) {
+      ssmPicks[btn.getAttribute("data-id")] = btn.getAttribute("data-size");
+      document.getElementById("ssm-error").classList.add("hidden");
+      ssmRender();
+      return;
+    }
+    if (e.target.id === "ssm-confirm") {
+      var vi = currentLang === "vi";
+      var missing = ssmItems.filter(function (p) { return !ssmPicks[p.id]; });
+      if (missing.length) {
+        var err = document.getElementById("ssm-error");
+        err.textContent = (vi ? "Vui lòng chọn kích cỡ cho: " : "Please select a size for: ") + missing.map(getProductName).join(", ");
+        err.classList.remove("hidden");
+        return;
+      }
+      var sizes = ssmItems.map(function (p) {
+        addItemToCart(p, p.colors[0], ssmPicks[p.id]);
+        return ssmPicks[p.id];
+      });
+      ssmClose();
+      showToast(vi ? "Đã thêm bộ đồ vào giỏ (cỡ " + sizes.join(" / ") + ")" : "Outfit added to bag (sizes " + sizes.join(" / ") + ")");
+    }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (!sizeModal.classList.contains("hidden")) {
+      if (e.key === "Escape") ssmClose();
+      if (e.key === "Tab") {
+        var list = Array.prototype.filter.call(sizeModal.querySelectorAll("button:not([disabled])"), function (n) { return n.getClientRects().length > 0; });
+        if (!list.length) return;
+        var f = list[0], l = list[list.length - 1], a = document.activeElement;
+        if (!sizeModal.contains(a)) { e.preventDefault(); f.focus(); }
+        else if (e.shiftKey && a === f) { e.preventDefault(); l.focus(); }
+        else if (!e.shiftKey && a === l) { e.preventDefault(); f.focus(); }
+      }
+    }
+  });
+  addCurrentOutfitToBag = function () {
+    ssmItems = [getStudioProductById(studioSelectedTopId), getStudioProductById(studioSelectedBottomId)];
+    ssmPicks = {};
+    ssmOpener = document.activeElement;
+    document.getElementById("ssm-error").classList.add("hidden");
+    ssmRender();
+    sizeModal.classList.remove("hidden");
+    var firstBtn = sizeModal.querySelector("[data-size]");
+    if (firstBtn) firstBtn.focus();
+  };
+
+  /* 7. ACCESSIBILITY: dialog roles + focus trap + focus restore */
+  [["quick-view-modal", "Quick view"], ["checkout-modal", "Checkout"], ["cart-drawer", "Shopping bag"]].forEach(function (d) {
+    var el = document.getElementById(d[0]);
+    if (el) { el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", d[1]); }
+  });
+
+  function isOpen(id) {
+    var el = document.getElementById(id);
+    if (!el) return false;
+    if (id === "cart-drawer") {
+      var bd = document.getElementById("cart-backdrop");
+      return !!bd && !bd.classList.contains("hidden");
+    }
+    return !el.classList.contains("hidden");
+  }
+  function focusables(root) {
+    return Array.prototype.filter.call(
+      root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])'),
+      function (n) { return n.getClientRects().length > 0; }
+    );
+  }
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Tab") return;
+    var ids = ["checkout-modal", "account-modal", "info-modal", "quick-view-modal", "cart-drawer"];
+    var id = ids.find(isOpen);
+    if (!id) return;
+    var list = focusables(document.getElementById(id));
+    if (!list.length) return;
+    var first = list[0], last = list[list.length - 1], active = document.activeElement;
+    if (!document.getElementById(id).contains(active)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+  });
+
+  ["quick-view-modal", "info-modal", "checkout-modal"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    var wasHidden = el.classList.contains("hidden");
+    var opener = null;
+    new MutationObserver(function () {
+      var hidden = el.classList.contains("hidden");
+      if (hidden === wasHidden) return;
+      wasHidden = hidden;
+      if (!hidden) {
+        opener = document.activeElement;
+        var list = focusables(el);
+        if (list.length) list[0].focus();
+      } else if (opener && document.body.contains(opener)) {
+        opener.focus();
+        opener = null;
+      }
+    }).observe(el, { attributes: true, attributeFilter: ["class"] });
+  });
+})();
+
+  </script>
+
 </body>
 </html>
